@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Auto-Mute &amp; Skip YouTube Ads</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <main class="popup">
+    <header class="header">
+      <img class="logo" src="icons/icon48.png" alt="" width="32" height="32" />
+      <div class="header-text">
+        <h1>Auto-Mute &amp; Skip</h1>
+        <p class="subtitle">YouTube Ads</p>
+      </div>
+      <span id="status-pill" class="pill pill-on">On</span>
+    </header>
+
+    <section class="card" aria-label="Settings">
+      <label class="row row-master" for="enabled">
+        <span class="row-text">
+          <span class="row-title">Enabled</span>
+          <span class="row-hint">Master switch for this extension</span>
+        </span>
+        <span class="switch">
+          <input type="checkbox" id="enabled" />
+          <span class="track" aria-hidden="true"></span>
+        </span>
+      </label>
+
+      <label class="row" for="muteAds">
+        <span class="row-text">
+          <span class="row-title">Mute ads</span>
+          <span class="row-hint">Silence the video while an ad plays</span>
+        </span>
+        <span class="switch">
+          <input type="checkbox" id="muteAds" />
+          <span class="track" aria-hidden="true"></span>
+        </span>
+      </label>
+
+      <label class="row" for="autoSkip">
+        <span class="row-text">
+          <span class="row-title">Auto-skip</span>
+          <span class="row-hint">Click YouTube's Skip button when it appears</span>
+        </span>
+        <span class="switch">
+          <input type="checkbox" id="autoSkip" />
+          <span class="track" aria-hidden="true"></span>
+        </span>
+      </label>
+    </section>
+
+    <section class="stats" aria-label="Statistics">
+      <div class="stat">
+        <span class="stat-value" id="stat-muted">0</span>
+        <span class="stat-label">Ads muted</span>
+      </div>
+      <div class="stat">
+        <span class="stat-value" id="stat-skipped">0</span>
+        <span class="stat-label">Ads skipped</span>
+      </div>
+      <div class="stat">
+        <span class="stat-value" id="stat-time">0s</span>
+        <span class="stat-label">Time muted</span>
+      </div>
+    </section>
+
+    <button id="reset" class="reset" type="button">Reset stats</button>
+
+    <footer class="footer">
+      Mutes ads and clicks the standard Skip button only.
+      Everything stays on this device.
+    </footer>
+  </main>
+
+  <script src="lib/ad-detect.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

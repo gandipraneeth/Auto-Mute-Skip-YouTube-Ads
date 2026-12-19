@@ -1,22 +1,112 @@
-# 🔇 Auto-Mute & Skip YouTube Ads
+# Auto-Mute & Skip YouTube Ads
 
-> Automatically mutes and skips YouTube ads — so your attention stays yours.
+A small Manifest V3 Chrome extension that **mutes YouTube ads** and **clicks
+YouTube's own standard "Skip" button** when it appears. Nothing more, nothing
+less — and it is honest about that.
 
-A browser extension that handles the annoying part of YouTube for you: when an ad starts, it mutes it and skips it as soon as skipping is available.
+## Features
 
-## ✨ What it does
+- **Auto-mute ads** — while an ad is playing, the video is muted. Your prior
+  mute/volume state is remembered and restored the moment the ad ends.
+- **Auto-skip** — when YouTube shows its standard Skip button (visible and
+  enabled), the extension clicks it, with a ~1 second cooldown between clicks.
+- **Simple popup controls** — master on/off switch, separate toggles for
+  muting and auto-skip.
+- **Local stats** — ads muted, ads skipped, and an estimate of time spent
+  muted, with a one-click reset.
+- **SPA-aware** — YouTube swaps the video element during in-page navigation;
+  the extension re-finds it instead of holding a stale reference.
 
-- 🔇 Instantly mutes ads when they appear
-- ⏭️ Skips ads automatically when the skip button is available
-- 🎧 Keeps your viewing flow uninterrupted
+## How it works (honestly)
 
-## 🚀 Try it locally
+The content script watches the YouTube player:
 
-1. Clone this repository
-2. Open `chrome://extensions` in Chrome
-3. Turn on **Developer mode**
-4. Click **Load unpacked** and select the extension folder
+1. It checks for the player's `ad-showing` class (`#movie_player` /
+   `.html5-video-player`) and the ad overlay (`.ytp-ad-player-overlay`).
+2. When an ad starts, it saves your current `muted`/`volume`, sets
+   `video.muted = true`, and counts one muted ad.
+3. While the ad plays, it looks for the standard skip button
+   (`.ytp-skip-ad-button`, `.ytp-ad-skip-button`, and close fallbacks). If
+   the button is visible and enabled, it clicks it.
+4. When the ad ends, it restores your saved mute/volume state and adds the
+   muted duration to the stats estimate.
 
-## 💡 Why?
+Detection runs on a `MutationObserver` plus a 500 ms interval fallback.
 
-Ads are loud, repetitive, and interruptive. This is a small tool that gives you back a little peace — and a lot of attention.
+**What it does not do:** it does not block network requests, hide or remove
+ad elements, remove ads from the page, or bypass YouTube Premium / paywalls.
+Unskippable ads still play — just silently. If YouTube changes its player
+markup, detection may need a selector update.
+
+## Install (load unpacked)
+
+1. Clone or download this repository.
+2. Open `chrome://extensions` in Chrome.
+3. Turn on **Developer mode** (top-right).
+4. Click **Load unpacked** and select this repository's root folder
+   (the folder containing `manifest.json`).
+5. Open any YouTube video. The extension icon's popup controls muting,
+   auto-skip, and stats.
+
+## Permissions
+
+- `storage` — the only permission. Used to save your toggles and stats in
+  `chrome.storage.local` on your device.
+- Content script matches `*://*.youtube.com/*` — it runs only on YouTube.
+
+No other permissions, no host access beyond YouTube pages, no background
+service worker doing network work.
+
+## Privacy
+
+Everything is local. Settings and counters live in `chrome.storage.local`.
+The extension makes **no network calls**, sends no analytics, and collects
+no data about what you watch.
+
+## Development
+
+The decision logic (ad detection, mute/skip decisions, cooldown, stats,
+formatting) lives in `lib/ad-detect.js` as pure functions shared by the
+content script, the popup, and the tests.
+
+```bash
+# Run the unit tests (Node's built-in test runner, no dependencies)
+node --test
+
+# Syntax-check the JavaScript
+node --check lib/ad-detect.js
+node --check content.js
+node --check popup.js
+
+# Validate the manifest
+python3 -m json.tool manifest.json
+```
+
+After changing files, reload the extension on `chrome://extensions` and
+refresh your YouTube tab.
+
+## Project structure
+
+```
+.
+├── manifest.json        # Manifest V3: storage-only, youtube.com content script
+├── content.js           # Watches the player, mutes ads, clicks Skip
+├── lib/
+│   └── ad-detect.js     # Pure, testable detection/decision logic (UMD)
+├── popup.html           # Toolbar popup markup
+├── popup.css            # Popup styles (dark, ~320px)
+├── popup.js             # Popup logic: toggles + stats via chrome.storage.local
+├── icons/
+│   ├── icon16.png
+│   ├── icon48.png
+│   ├── icon128.png
+│   └── icon.svg         # Icon source
+├── test/
+│   └── ad-detect.test.js
+├── LICENSE
+└── README.md
+```
+
+## License
+
+[MIT](LICENSE) © 2026 gandipraneeth
