@@ -54,7 +54,7 @@
     els.pill.classList.toggle('pill-on', s.enabled);
 
     els.muted.textContent = AdDetect.formatCount(st.adsMuted);
-    els.skipped.textContent = AdDetect.formatCount(st.adsSkipped);
+    els.skipped.textContent = AdDetect.formatCount(st.skipClicks);
     els.time.textContent = AdDetect.formatDuration(st.secondsMuted);
   }
 
@@ -97,8 +97,14 @@
   els.reset.addEventListener('click', function () {
     var area = storageArea();
     if (!area) return;
+    // statsResetAt stamps the reset: content scripts drop any stats
+    // delta stamped before it, so an open tab cannot resurrect
+    // pre-reset counts after a reset.
     area.set(
-      { stats: { adsMuted: 0, adsSkipped: 0, secondsMuted: 0 } },
+      {
+        stats: { adsMuted: 0, skipClicks: 0, secondsMuted: 0 },
+        statsResetAt: Date.now()
+      },
       function () {
         if (hasError()) return;
         load();
@@ -109,7 +115,7 @@
   // Keep the popup live if stats change while it is open.
   if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged) {
     chrome.storage.onChanged.addListener(function (changes, areaName) {
-      if (areaName === 'local' && (changes.stats || changes.enabled)) load();
+      if (areaName === 'local' && (changes.stats || changes.statsResetAt || changes.enabled)) load();
     });
   }
 

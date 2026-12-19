@@ -148,16 +148,24 @@ describe('nextStats', () => {
   it('starts from zeros for missing stats', () => {
     assert.deepEqual(AdDetect.nextStats(null, 'muted'), {
       adsMuted: 1,
-      adsSkipped: 0,
+      skipClicks: 0,
       secondsMuted: 0
     });
   });
 
-  it('counts muted and skipped ads', () => {
+  it('counts muted ads and skip clicks', () => {
     let s = AdDetect.nextStats(null, { type: 'muted' });
-    s = AdDetect.nextStats(s, { type: 'skipped' });
+    s = AdDetect.nextStats(s, { type: 'skip-click' });
     s = AdDetect.nextStats(s, 'muted');
-    assert.deepEqual(s, { adsMuted: 2, adsSkipped: 1, secondsMuted: 0 });
+    assert.deepEqual(s, { adsMuted: 2, skipClicks: 1, secondsMuted: 0 });
+  });
+
+  it('accepts the legacy skipped event alias', () => {
+    assert.deepEqual(AdDetect.nextStats(null, 'skipped'), {
+      adsMuted: 0,
+      skipClicks: 1,
+      secondsMuted: 0
+    });
   });
 
   it('accumulates muted duration and clamps negatives', () => {
@@ -167,23 +175,196 @@ describe('nextStats', () => {
   });
 
   it('does not mutate the input stats', () => {
-    const before = { adsMuted: 1, adsSkipped: 2, secondsMuted: 3 };
-    const after = AdDetect.nextStats(before, 'skipped');
-    assert.deepEqual(before, { adsMuted: 1, adsSkipped: 2, secondsMuted: 3 });
-    assert.deepEqual(after, { adsMuted: 1, adsSkipped: 3, secondsMuted: 3 });
+    const before = { adsMuted: 1, skipClicks: 2, secondsMuted: 3 };
+    const after = AdDetect.nextStats(before, 'skip-click');
+    assert.deepEqual(before, { adsMuted: 1, skipClicks: 2, secondsMuted: 3 });
+    assert.deepEqual(after, { adsMuted: 1, skipClicks: 3, secondsMuted: 3 });
   });
 
   it('ignores unknown events but normalizes stats', () => {
     assert.deepEqual(AdDetect.nextStats({ adsMuted: 4 }, { type: 'nope' }), {
       adsMuted: 4,
-      adsSkipped: 0,
+      skipClicks: 0,
       secondsMuted: 0
     });
     assert.deepEqual(AdDetect.nextStats({ adsMuted: -2 }, null), {
       adsMuted: 0,
-      adsSkipped: 0,
+      skipClicks: 0,
       secondsMuted: 0
     });
+  });
+
+  it('migrates the legacy adsSkipped key to skipClicks', () => {
+    assert.deepEqual(AdDetect.normalizeStats({ adsSkipped: 7 }), {
+      adsMuted: 0,
+      skipClicks: 7,
+      secondsMuted: 0
+    });
+    // The new key wins when both are present.
+    assert.equal(
+      AdDetect.normalizeStats({ adsSkipped: 7, skipClicks: 2 }).skipClicks,
+      2
+    );
+  });
+});
+
+describe('stats deltas', () => {
+  it('builds additive deltas per event', () => {
+    assert.deepEqual(AdDetect.statsDeltaForEvent('muted'), {
+      adsMuted: 1, skipClicks: 0, secondsMuted: 0
+    });
+    assert.deepEqual(AdDetect.statsDeltaForEvent({ type: 'skip-click' }), {
+      adsMuted: 0, skipClicks: 1, secondsMuted: 0
+    });
+    assert.deepEqual(
+      AdDetect.statsDeltaForEvent({ type: 'muted-duration', seconds: 4.5 }),
+      { adsMuted: 0, skipClicks: 0, secondsMuted: 4.5 }
+    );
+    assert.deepEqual(AdDetect.statsDeltaForEvent({ type: 'nope' }), {
+      adsMuted: 0, skipClicks: 0, secondsMuted: 0
+    });
+    assert.equal(AdDetect.isZeroDelta(AdDetect.statsDeltaForEvent(null)), true);
+    assert.equal(AdDetect.isZeroDelta(AdDetect.statsDeltaForEvent('muted')), false);
+  });
+
+  it('applies deltas onto stored stats without overwriting other fields', () => {
+    const stored = { adsMuted: 10, skipClicks: 3, secondsMuted: 90 };
+    const after = AdDetect.applyStatsDelta(stored, AdDetect.statsDeltaForEvent('muted'));
+    assert.deepEqual(after, { adsMuted: 11, skipClicks: 3, secondsMuted: 90 });
+    assert.deepEqual(stored, { adsMuted: 10, skipClicks: 3, secondsMuted: 90 });
+  });
+
+  it('two tabs applying deltas in sequence accumulate instead of clobbering', () => {
+    let stored = { adsMuted: 0, skipClicks: 0, secondsMuted: 0 };
+    stored = AdDetect.applyStatsDelta(stored, AdDetect.statsDeltaForEvent('muted'));
+    stored = AdDetect.applyStatsDelta(stored, AdDetect.statsDeltaForEvent('muted'));
+    stored = AdDetect.applyStatsDelta(stored, AdDetect.statsDeltaForEvent('skip-click'));
+    assert.deepEqual(stored, { adsMuted: 2, skipClicks: 1, secondsMuted: 0 });
+  });
+
+  it('drops deltas stamped before a reset (reset survives open tabs)', () => {
+    const zeroed = { adsMuted: 0, skipClicks: 0, secondsMuted: 0 };
+    const stale = AdDetect.applyDeltaIfCurrent(
+      zeroed, AdDetect.statsDeltaForEvent('muted'), 1_000, 2_000
+    );
+    assert.equal(stale.applied, false);
+    assert.deepEqual(stale.stats, zeroed);
+  });
+
+  it('applies deltas stamped at or after a reset', () => {
+    const zeroed = { adsMuted: 0, skipClicks: 0, secondsMuted: 0 };
+    const at = AdDetect.applyDeltaIfCurrent(
+      zeroed, AdDetect.statsDeltaForEvent('muted'), 2_000, 2_000
+    );
+    assert.equal(at.applied, true);
+    assert.equal(at.stats.adsMuted, 1);
+    const after = AdDetect.applyDeltaIfCurrent(
+      at.stats, AdDetect.statsDeltaForEvent('skip-click'), 3_000, 2_000
+    );
+    assert.deepEqual(after.stats, { adsMuted: 1, skipClicks: 1, secondsMuted: 0 });
+  });
+
+  it('treats a missing/invalid reset timestamp as never reset', () => {
+    assert.equal(AdDetect.normalizeResetAt(undefined), 0);
+    assert.equal(AdDetect.normalizeResetAt(-5), 0);
+    assert.equal(AdDetect.normalizeResetAt('soon'), 0);
+    assert.equal(AdDetect.normalizeResetAt(1234), 1234);
+    const r = AdDetect.applyDeltaIfCurrent(
+      null, AdDetect.statsDeltaForEvent('muted'), 500, undefined
+    );
+    assert.equal(r.applied, true);
+    assert.equal(r.stats.adsMuted, 1);
+  });
+});
+
+describe('visibility snapshots', () => {
+  const visible = {
+    display: 'block', visibility: 'visible', opacity: '1',
+    width: 120, height: 40, position: 'absolute', offsetParentPresent: true
+  };
+
+  it('accepts a rendered, sized element', () => {
+    assert.equal(AdDetect.isVisibleSnapshot(visible), true);
+  });
+
+  it('rejects display:none and visibility:hidden', () => {
+    assert.equal(AdDetect.isVisibleSnapshot({ ...visible, display: 'none' }), false);
+    assert.equal(AdDetect.isVisibleSnapshot({ ...visible, visibility: 'hidden' }), false);
+    assert.equal(AdDetect.isVisibleSnapshot({ ...visible, visibility: 'collapse' }), false);
+  });
+
+  it('rejects zero opacity and zero size', () => {
+    assert.equal(AdDetect.isVisibleSnapshot({ ...visible, opacity: '0' }), false);
+    assert.equal(AdDetect.isVisibleSnapshot({ ...visible, opacity: 0 }), false);
+    assert.equal(AdDetect.isVisibleSnapshot({ ...visible, width: 0 }), false);
+    assert.equal(AdDetect.isVisibleSnapshot({ ...visible, height: 0 }), false);
+  });
+
+  it('rejects elements without layout unless fixed/sticky', () => {
+    assert.equal(
+      AdDetect.isVisibleSnapshot({ ...visible, offsetParentPresent: false }),
+      false
+    );
+    assert.equal(
+      AdDetect.isVisibleSnapshot({ ...visible, offsetParentPresent: false, position: 'fixed' }),
+      true
+    );
+    assert.equal(
+      AdDetect.isVisibleSnapshot({ ...visible, offsetParentPresent: false, position: 'sticky' }),
+      true
+    );
+  });
+
+  it('rejects null and non-objects', () => {
+    assert.equal(AdDetect.isVisibleSnapshot(null), false);
+    assert.equal(AdDetect.isVisibleSnapshot(undefined), false);
+    assert.equal(AdDetect.isVisibleSnapshot('nope'), false);
+  });
+});
+
+describe('skip candidate selection', () => {
+  const visible = {
+    display: 'block', visibility: 'visible', opacity: '1',
+    width: 120, height: 40, position: 'absolute', offsetParentPresent: true,
+    disabled: false, ariaDisabled: null
+  };
+
+  it('requires visible AND enabled', () => {
+    assert.equal(AdDetect.isSkipCandidate(visible), true);
+    assert.equal(AdDetect.isSkipCandidate({ ...visible, disabled: true }), false);
+    assert.equal(AdDetect.isSkipCandidate({ ...visible, ariaDisabled: 'true' }), false);
+    assert.equal(AdDetect.isSkipCandidate({ ...visible, display: 'none' }), false);
+    assert.equal(AdDetect.isEnabledSnapshot({ disabled: false }), true);
+    assert.equal(AdDetect.isEnabledSnapshot(null), false);
+  });
+
+  it('picks the first visible+enabled candidate', () => {
+    const candidates = [
+      { ...visible, display: 'none' },   // hidden leftover
+      { ...visible, disabled: true },    // visible but disabled
+      visible,                            // the real button
+      visible                             // later duplicate
+    ];
+    assert.equal(AdDetect.pickSkipCandidateIndex(candidates), 2);
+  });
+
+  it('returns -1 when nothing qualifies', () => {
+    assert.equal(AdDetect.pickSkipCandidateIndex([]), -1);
+    assert.equal(AdDetect.pickSkipCandidateIndex(null), -1);
+    assert.equal(
+      AdDetect.pickSkipCandidateIndex([{ ...visible, width: 0 }]),
+      -1
+    );
+  });
+
+  it('matches skip aria-labels case-insensitively', () => {
+    assert.equal(AdDetect.matchesSkipLabel('Skip ad'), true);
+    assert.equal(AdDetect.matchesSkipLabel('SKIP'), true);
+    assert.equal(AdDetect.matchesSkipLabel('Skip Ads'), true);
+    assert.equal(AdDetect.matchesSkipLabel('Play'), false);
+    assert.equal(AdDetect.matchesSkipLabel(''), false);
+    assert.equal(AdDetect.matchesSkipLabel(null), false);
+    assert.equal(AdDetect.matchesSkipLabel(undefined), false);
   });
 });
 

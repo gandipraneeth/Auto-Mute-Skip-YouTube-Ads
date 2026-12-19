@@ -1,6 +1,6 @@
 # Chrome Web Store Listing — Auto-Mute & Skip YouTube Ads
 
-Prepared 2026-12-18 for version 1.0.0. All fields below are paste-ready
+Prepared 2026-12-18 for version 1.0.0; updated 2026-12-19 for version 1.0.1. All fields below are paste-ready
 for the Chrome Web Store Developer Dashboard unless marked as a note.
 
 ---
@@ -17,14 +17,14 @@ Mutes YouTube ads and clicks YouTube's standard Skip button when it appears. Loc
 
 Auto-Mute & Skip YouTube Ads does two things for you while you watch YouTube: it mutes the sound while an ad is playing, and it presses YouTube's standard Skip button for you when YouTube makes that button available.
 
-Ads still load and play normally — just silently. When an ad ends, your original volume and mute setting are restored automatically. If an ad cannot be skipped, it plays in full, muted. This extension is not an ad blocker: it does not block, remove, or hide ads, and it does not change what YouTube serves. It simply turns the volume down during ads and presses Skip at the moment YouTube offers it.
+Ads still load and play normally — just silently. When an ad ends, your original mute setting is restored automatically (your volume level is never changed). If an ad cannot be skipped, it plays in full, muted. This extension is not an ad blocker: it does not block, remove, or hide ads, and it does not change what YouTube serves. It simply mutes the sound during ads and presses Skip at the moment YouTube offers it.
 
 HOW IT WORKS
 
-- When YouTube's player shows an ad, the extension mutes the video and remembers your previous volume and mute state.
+- When YouTube's player shows an ad, the extension mutes the video and remembers your previous mute state. Switching "Mute ads" off during an ad restores sound immediately.
 - When YouTube's standard Skip button becomes visible and enabled, the extension clicks it, with a short cooldown so it never double-clicks.
 - When the ad ends, your sound comes back exactly as it was.
-- The toolbar popup gives you a master on/off switch, separate toggles for muting and auto-skip, and simple local counters: ads muted, ads skipped, and total time muted. You can reset the counters at any time.
+- The toolbar popup gives you a master on/off switch, separate toggles for muting and auto-skip, and simple local counters: ads muted, Skip-button clicks, and total time muted. You can reset the counters at any time.
 
 PRIVACY
 
@@ -44,17 +44,17 @@ small, repetitive viewing actions.)
 
 ## Single-purpose statement (paste-ready)
 
-This extension has a single purpose: to mute YouTube ads while they play and to click YouTube's standard Skip button when YouTube presents it, restoring the user's prior volume afterward. All features — the popup toggles and the local mute/skip counters — directly support that purpose.
+This extension has a single purpose: to mute YouTube ads while they play and to click YouTube's standard Skip button when YouTube presents it, restoring the user's prior mute state afterward. All features — the popup toggles and the local mute/skip counters — directly support that purpose.
 
 ## Permission justifications (paste-ready)
 
 ### `storage`
 
-The storage permission is used only to save the user's three settings (extension on/off, mute ads on/off, auto-skip on/off) and three local counters (ads muted, ads skipped, seconds muted) in chrome.storage.local on the user's device. No data is transmitted anywhere. Without storage, the extension could not remember the user's toggles between sessions or show the counters in the popup.
+The storage permission is used only to save the user's three settings (extension on/off, mute ads on/off, auto-skip on/off) and three local counters (ads muted, Skip-button clicks, seconds muted) in chrome.storage.local on the user's device. No data is transmitted anywhere. Without storage, the extension could not remember the user's toggles between sessions or show the counters in the popup.
 
-### Host access: `*://*.youtube.com/*` (content script)
+### Host access: `https://*.youtube.com/*` (content script)
 
-The content script runs only on youtube.com pages. It needs to observe the YouTube video player on those pages to detect when an ad is showing, mute the video element during the ad, detect when YouTube's standard Skip button is visible and enabled, and restore the user's volume when the ad ends. The extension requests no other host access and does not run on any other site.
+The content script runs only on youtube.com pages. It needs to observe the YouTube video player on those pages to detect when an ad is showing, mute the video element during the ad, detect when YouTube's standard Skip button is visible and enabled, and restore the user's mute state when the ad ends. The extension requests no other host access and does not run on any other site.
 
 ## Data-use disclosures (dashboard answers)
 
@@ -102,7 +102,7 @@ https://github.com/gandipraneeth/Auto-Mute-Skip-YouTube-Ads
 
 ## Tester instructions for review (paste-ready)
 
-Install the extension, then open any youtube.com video that serves ads. With the default settings (Enabled, Mute ads, and Auto-skip all on), the video's sound mutes while an ad plays and the extension clicks YouTube's standard Skip button once YouTube displays it; volume is restored when the ad ends. Click the toolbar icon to see the toggles and the local counters (ads muted / ads skipped / time muted), and use "Reset stats" to zero them. Note: whether an ad is served, and whether it is skippable, depends on the video, region, and account, so an ad may not appear on every video. Unskippable ads play in full but muted, which also demonstrates the mute behavior. No test account or credentials are needed; the extension has no sign-in and makes no network calls.
+Install the extension, then open any youtube.com video that serves ads. With the default settings (Enabled, Mute ads, and Auto-skip all on), the video's sound mutes while an ad plays and the extension clicks YouTube's standard Skip button once YouTube displays it; your mute state is restored when the ad ends. Click the toolbar icon to see the toggles and the local counters (ads muted / Skip clicks / time muted), and use "Reset stats" to zero them. Note: whether an ad is served, and whether it is skippable, depends on the video, region, and account, so an ad may not appear on every video. Unskippable ads play in full but muted, which also demonstrates the mute behavior. No test account or credentials are needed; the extension has no sign-in and makes no network calls.
 
 ## Review risk notes (internal — do not paste)
 
@@ -145,8 +145,9 @@ Install the extension, then open any youtube.com video that serves ads. With the
 - `marquee-1400x560.png` — 1400×560 marquee promo tile.
 - `screenshot-1.png` — 1280×800, popup with settings and statistics.
 - `screenshot-2.png` — 1280×800, muted-ad illustration with popup inset.
-- `auto-mute-skip-youtube-ads-1.0.0.zip` — upload package (built at
-  submission-prep time; manifest.json at zip root).
+- `auto-mute-skip-youtube-ads-1.0.1.zip` — upload package (built by
+  `node scripts/package.mjs` from an allowlist; manifest.json at zip
+  root; SHA-256 8103af71bef9d3879e93aa305ed7cd49b282491df6c3e94385940ed847708068).
 
 Screenshots are faithful product illustrations rendered from the real
 popup layout, colors, and labels (no headless browser is available in

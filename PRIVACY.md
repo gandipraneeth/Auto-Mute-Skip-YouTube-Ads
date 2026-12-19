@@ -20,7 +20,8 @@ is storage on your own device managed by Chrome:
 | `muteAds` | On/off for muting during ads | Remember your preference |
 | `autoSkip` | On/off for clicking the Skip button | Remember your preference |
 | `stats.adsMuted` | A count of ads that were muted | Show your local statistics |
-| `stats.adsSkipped` | A count of Skip-button clicks | Show your local statistics |
+| `stats.skipClicks` | A count of Skip-button clicks | Show your local statistics |
+| `statsResetAt` | When you last reset the statistics | Make a reset stick across open tabs |
 | `stats.secondsMuted` | Total seconds spent muted during ads | Show your local statistics |
 
 That is all. The extension does not store video titles, video IDs, URLs,

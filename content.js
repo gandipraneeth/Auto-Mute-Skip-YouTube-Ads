@@ -3,9 +3,17 @@
  *
  * What it does, and only this:
  *   1. While YouTube shows an ad, mute the video element (remembering
- *      your prior mute/volume state) and restore it when the ad ends.
+ *      your prior mute state) and restore it when the ad ends — or
+ *      immediately if muting is switched off mid-ad.
  *   2. When YouTube's own standard Skip button is visible and enabled,
  *      click it (with a ~1s cooldown between clicks).
+ *
+ * Observation is a 500 ms interval poll plus SPA-navigation listeners
+ * (yt-navigate-finish, popstate) that rebind to the new video element.
+ * Stats are applied as deltas against freshly read storage, serialized
+ * per tab, so multiple open tabs and popup resets cannot clobber each
+ * other. The skip counter counts Skip-button clicks, not confirmed ad
+ * endings.
  *
  * No network calls. No request blocking. No hiding of page elements.
  * Settings and counters live in chrome.storage.local on this device.
@@ -20,22 +28,23 @@
     '.ytp-skip-ad-button',
     '.ytp-ad-skip-button',
     '.ytp-ad-skip-button-modern',
+    '.ytp-ad-skip-button-slot button',
     'button.ytp-skip-ad-button',
     '[class*="skip-ad-button"]'
   ];
 
   var settings = AdDetect.normalizeSettings(null);
-  var stats = AdDetect.normalizeStats(null);
 
   var currentVideo = null;
   var wasAdShowing = false;
   var mutedByUs = false;
   var priorMuted = false;
-  var priorVolume = 1;
   var adMutedAt = 0; // timestamp when we muted for the current ad
   var lastSkipAt = 0;
-  var observer = null;
-  var observedRoot = null;
+
+  // Serializes this tab's stats read-modify-write cycles so overlapping
+  // events in the same tab apply in order.
+  var statsChain = Promise.resolve();
 
   function now() {
     return Date.now();
@@ -43,36 +52,65 @@
 
   /* ---------------- storage ---------------- */
 
-  function loadState(done) {
-    try {
-      chrome.storage.local.get(
-        ['enabled', 'muteAds', 'autoSkip', 'stats'],
-        function (items) {
+  function storageGet(keys) {
+    return new Promise(function (resolve) {
+      try {
+        chrome.storage.local.get(keys, function (items) {
           if (chrome.runtime && chrome.runtime.lastError) {
-            if (done) done();
+            resolve(null);
             return;
           }
-          settings = AdDetect.normalizeSettings(items || {});
-          stats = AdDetect.normalizeStats(items && items.stats);
-          if (done) done();
-        }
-      );
-    } catch (e) {
+          resolve(items || {});
+        });
+      } catch (e) {
+        resolve(null);
+      }
+    });
+  }
+
+  function storageSet(update) {
+    return new Promise(function (resolve) {
+      try {
+        chrome.storage.local.set(update, function () {
+          resolve(!(chrome.runtime && chrome.runtime.lastError));
+        });
+      } catch (e) {
+        resolve(false);
+      }
+    });
+  }
+
+  function loadSettings(done) {
+    storageGet(['enabled', 'muteAds', 'autoSkip']).then(function (items) {
+      if (items) settings = AdDetect.normalizeSettings(items);
       if (done) done();
-    }
+    });
   }
 
-  function saveStats() {
-    try {
-      chrome.storage.local.set({ stats: stats });
-    } catch (e) {
-      /* storage unavailable (e.g. extension reloaded) — stay quiet */
-    }
-  }
-
+  /**
+   * Record one stats event as a delta: re-read current storage, apply
+   * the delta (unless a popup Reset happened after the event), write
+   * back. Never writes a whole stats object from per-tab memory.
+   */
   function recordEvent(event) {
-    stats = AdDetect.nextStats(stats, event);
-    saveStats();
+    var delta = AdDetect.statsDeltaForEvent(event);
+    if (AdDetect.isZeroDelta(delta)) return;
+    var eventAt = now();
+    statsChain = statsChain.then(function () {
+      return storageGet(['stats', 'statsResetAt']).then(function (items) {
+        if (!items) return; // storage unavailable — stay quiet
+        var result = AdDetect.applyDeltaIfCurrent(
+          items.stats,
+          delta,
+          eventAt,
+          items.statsResetAt
+        );
+        if (!result.applied) return;
+        return storageSet({ stats: result.stats });
+      });
+    }).catch(function () {
+      /* storage unavailable (e.g. extension reloaded) — stay quiet */
+    });
   }
 
   /* ---------------- DOM helpers ---------------- */
@@ -92,21 +130,57 @@
     return document.querySelector('video');
   }
 
-  function findSkipButton() {
-    for (var i = 0; i < SKIP_SELECTORS.length; i++) {
-      var el = document.querySelector(SKIP_SELECTORS[i]);
-      if (el) return el;
-    }
-    return null;
+  /** Plain snapshot of an element for the pure visibility predicates. */
+  function snapshotOf(el) {
+    if (!el) return null;
+    var style = window.getComputedStyle(el);
+    var rect = el.getBoundingClientRect();
+    return {
+      display: style.display,
+      visibility: style.visibility,
+      opacity: style.opacity,
+      position: style.position,
+      width: rect.width,
+      height: rect.height,
+      offsetParentPresent: el.offsetParent !== null,
+      disabled: el.disabled === true,
+      ariaDisabled: el.getAttribute ? el.getAttribute('aria-disabled') : null
+    };
   }
 
-  function isVisible(el) {
-    if (!el) return false;
-    var style = window.getComputedStyle(el);
-    if (style.display === 'none' || style.visibility === 'hidden') return false;
-    if (style.opacity === '0') return false;
-    var rect = el.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0;
+  /**
+   * Find the first VISIBLE + ENABLED skip button: known selectors in
+   * priority order, then an aria-label fallback (any player button
+   * whose aria-label mentions skipping).
+   */
+  function findSkipButton(player) {
+    var elements = [];
+    var seen = new Set();
+    function consider(el) {
+      if (el && !seen.has(el)) {
+        seen.add(el);
+        elements.push(el);
+      }
+    }
+    SKIP_SELECTORS.forEach(function (selector) {
+      document.querySelectorAll(selector).forEach(consider);
+    });
+    var root = player || document;
+    root.querySelectorAll('button[aria-label]').forEach(function (el) {
+      if (AdDetect.matchesSkipLabel(el.getAttribute('aria-label'))) consider(el);
+    });
+    var snapshots = elements.map(snapshotOf);
+    var index = AdDetect.pickSkipCandidateIndex(snapshots);
+    return index >= 0 ? elements[index] : null;
+  }
+
+  /** The ad overlay only counts when it is actually visible. */
+  function hasVisibleAdOverlay() {
+    var overlays = document.querySelectorAll('.ytp-ad-player-overlay');
+    for (var i = 0; i < overlays.length; i++) {
+      if (AdDetect.isVisibleSnapshot(snapshotOf(overlays[i]))) return true;
+    }
+    return false;
   }
 
   function gatherSignals(player, skipButton) {
@@ -114,7 +188,7 @@
       hasAdShowingClass: !!(
         player && player.classList && player.classList.contains('ad-showing')
       ),
-      hasAdOverlay: !!document.querySelector('.ytp-ad-player-overlay'),
+      hasAdOverlay: hasVisibleAdOverlay(),
       hasSkipButton: !!skipButton
     };
   }
@@ -123,13 +197,13 @@
 
   function muteForAd(video) {
     priorMuted = video.muted;
-    priorVolume = typeof video.volume === 'number' ? video.volume : 1;
     video.muted = true;
     mutedByUs = true;
     adMutedAt = now();
     recordEvent('muted');
   }
 
+  /** Flush the current ad's muted-duration segment, then unmute. */
   function restoreAfterAd(video) {
     if (mutedByUs && adMutedAt > 0) {
       var seconds = (now() - adMutedAt) / 1000;
@@ -137,13 +211,6 @@
     }
     if (mutedByUs && video) {
       video.muted = priorMuted;
-      if (typeof priorVolume === 'number' && priorVolume >= 0 && priorVolume <= 1) {
-        try {
-          video.volume = priorVolume;
-        } catch (e) {
-          /* ignore — muted state is the important part */
-        }
-      }
     }
     mutedByUs = false;
     adMutedAt = 0;
@@ -155,52 +222,50 @@
     var player = findPlayer();
     var video = findVideo(player);
 
-    // SPA navigation can swap the <video> element; always re-find it.
+    // SPA navigation can swap the <video> element. Flush the current
+    // ad segment (duration + mute state) on the OLD element before
+    // rebinding, so muted time is never lost or double-counted.
     if (video !== currentVideo) {
+      if (mutedByUs) restoreAfterAd(currentVideo);
       currentVideo = video;
       wasAdShowing = false;
-      mutedByUs = false;
-      adMutedAt = 0;
     }
-    ensureObserver(player);
 
-    if (!settings.enabled) {
-      if (mutedByUs) restoreAfterAd(video);
-      wasAdShowing = false;
-      return;
-    }
     if (!video) return;
 
-    var skipButton = findSkipButton();
+    var skipButton = findSkipButton(player);
     var adShowing = AdDetect.isAdShowing(gatherSignals(player, skipButton));
+    var wantMute = AdDetect.shouldMute({ adShowing: adShowing }, settings);
 
-    if (adShowing && !wasAdShowing) {
+    if (adShowing && !wasAdShowing && wantMute) {
       // Ad just started.
-      if (AdDetect.shouldMute({ adShowing: true }, settings)) {
-        muteForAd(video);
-      }
+      muteForAd(video);
     }
 
     if (adShowing) {
-      // Keep muted even if something un-mutes mid-ad.
-      if (AdDetect.shouldMute({ adShowing: true }, settings) && !video.muted) {
+      if (wantMute && !video.muted) {
+        // Keep muted even if something un-mutes mid-ad.
         if (!mutedByUs) {
           muteForAd(video);
         } else {
           video.muted = true;
         }
+      } else if (!wantMute && mutedByUs) {
+        // Muting was switched off (or the extension disabled) mid-ad:
+        // give the sound back right now, not at ad end.
+        restoreAfterAd(video);
       }
 
       // Click YouTube's standard Skip button when it is ready.
       var skipState = {
         adShowing: true,
-        skipVisible: isVisible(skipButton),
-        skipEnabled: skipButton ? !skipButton.disabled : false
+        skipVisible: !!skipButton,
+        skipEnabled: skipButton ? AdDetect.isEnabledSnapshot(snapshotOf(skipButton)) : false
       };
       if (AdDetect.shouldSkip(skipState, settings, now(), lastSkipAt)) {
         skipButton.click();
         lastSkipAt = now();
-        recordEvent('skipped');
+        recordEvent('skip-click');
       }
     } else if (wasAdShowing) {
       // Ad just ended — give the user their sound back.
@@ -210,59 +275,36 @@
     wasAdShowing = adShowing;
   }
 
-  /* ---------------- observation ---------------- */
-
-  function ensureObserver(player) {
-    var root = player || document.body;
-    if (!root || root === observedRoot) return;
-    if (observer) observer.disconnect();
-    observer = new MutationObserver(function () {
-      tick();
-    });
-    observer.observe(root, {
-      attributes: true,
-      attributeFilter: ['class'],
-      childList: true,
-      subtree: true
-    });
-    observedRoot = root;
-  }
+  /* ---------------- settings changes ---------------- */
 
   function onSettingsChanged(changes, areaName) {
     if (areaName !== 'local') return;
-    var relevant = false;
-    ['enabled', 'muteAds', 'autoSkip'].forEach(function (key) {
-      if (changes[key]) relevant = true;
+    var relevant = ['enabled', 'muteAds', 'autoSkip'].some(function (key) {
+      return !!changes[key];
     });
-    if (relevant) {
-      loadState(function () {
-        if (!settings.enabled && mutedByUs) {
-          restoreAfterAd(currentVideo);
-          wasAdShowing = false;
-        }
-        tick();
-      });
-    }
+    if (!relevant) return;
+    loadSettings(function () {
+      // If muting just turned off while we hold an ad mute, restore
+      // immediately; tick() also covers this, but do it now so the
+      // sound returns without waiting for the next poll.
+      if (mutedByUs && !AdDetect.shouldMute({ adShowing: wasAdShowing }, settings)) {
+        restoreAfterAd(currentVideo);
+      }
+      tick();
+    });
   }
 
   /* ---------------- boot ---------------- */
 
-  loadState(function () {
+  loadSettings(function () {
     tick();
-    // Poll as a fallback: YouTube's player DOM changes in ways a
-    // MutationObserver on one subtree can miss (e.g. node replacement).
+    // Interval poll: simple and robust against YouTube replacing
+    // player nodes wholesale.
     window.setInterval(tick, 500);
-    // YouTube is a single-page app; re-check promptly after navigation.
-    document.addEventListener('yt-navigate-finish', function () {
-      currentVideo = null;
-      wasAdShowing = false;
-      tick();
-    });
-    window.addEventListener('popstate', function () {
-      currentVideo = null;
-      wasAdShowing = false;
-      tick();
-    });
+    // YouTube is a single-page app; rebind promptly after navigation.
+    // tick() flushes the old video's ad segment before rebinding.
+    document.addEventListener('yt-navigate-finish', tick);
+    window.addEventListener('popstate', tick);
     // chrome.storage.onChanged exists in Chromium and Firefox MV3;
     // feature-detect anyway so a missing API can never break boot.
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged) {
