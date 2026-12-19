@@ -48,6 +48,25 @@ markup, detection may need a selector update.
 5. Open any YouTube video. The extension icon's popup controls muting,
    auto-skip, and stats.
 
+## Browser support
+
+One package, no per-browser build. The extension uses only
+`chrome.storage` plus a standard content script — APIs that behave
+the same in every MV3 browser below. There is no background worker,
+so there is no service-worker/event-page split to worry about.
+
+| Browser | Status |
+|---|---|
+| Chrome, Edge, Brave, Opera (Chromium family) | Supported — load unpacked or install from the store build. |
+| Firefox 109+ (MV3) | Supported — the manifest carries `browser_specific_settings.gecko` (id `auto-mute-skip-youtube-ads@gandipraneeth.github.io`, `strict_min_version` 109.0). For a temporary install, open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on** and pick `manifest.json`. |
+| Safari | Not directly supported. Safari web extensions must be converted and wrapped with Apple's Xcode tooling (`safari-web-extension-converter`) and shipped as a Mac/iOS app; this repository does not include that Xcode project. |
+
+The popup is responsive: it fits narrow popup widths, stays usable at
+100–150% browser zoom, wraps long stat values instead of clipping
+them, and every toggle/button/link has a touch target at least 40px
+tall. Compatibility screenshots live in `compat/` (development
+artifacts — exclude that folder from store upload zips).
+
 ## Permissions
 
 - `storage` — the only permission. Used to save your toggles and stats in

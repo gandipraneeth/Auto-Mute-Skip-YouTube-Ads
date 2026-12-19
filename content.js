@@ -263,7 +263,9 @@
       wasAdShowing = false;
       tick();
     });
-    if (chrome.storage && chrome.storage.onChanged) {
+    // chrome.storage.onChanged exists in Chromium and Firefox MV3;
+    // feature-detect anyway so a missing API can never break boot.
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged) {
       chrome.storage.onChanged.addListener(onSettingsChanged);
     }
   });

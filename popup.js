@@ -1,6 +1,13 @@
 /*
  * Auto-Mute & Skip YouTube Ads — popup logic.
  * Reads/writes settings + stats in chrome.storage.local.
+ *
+ * Cross-browser note: the callback form of chrome.storage is used
+ * deliberately — it works in Chromium MV3 and in Firefox MV3
+ * (Firefox exposes the chrome.* namespace with callbacks alongside
+ * the promise-based browser.* namespace). All extension-API access
+ * is feature-detected so the popup still renders with defaults if
+ * storage is unavailable.
  */
 (function () {
   'use strict';
@@ -16,6 +23,18 @@
     time: document.getElementById('stat-time'),
     reset: document.getElementById('reset')
   };
+
+  function storageArea() {
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+      return chrome.storage.local;
+    }
+    return null;
+  }
+
+  function hasError() {
+    return typeof chrome !== 'undefined' &&
+      chrome.runtime && !!chrome.runtime.lastError;
+  }
 
   function render(settings, stats) {
     var s = AdDetect.normalizeSettings(settings);
@@ -40,20 +59,27 @@
   }
 
   function load() {
-    chrome.storage.local.get(
+    var area = storageArea();
+    if (!area) {
+      render({}, null);
+      return;
+    }
+    area.get(
       ['enabled', 'muteAds', 'autoSkip', 'stats'],
       function (items) {
-        if (chrome.runtime && chrome.runtime.lastError) return;
+        if (hasError()) return;
         render(items || {}, items && items.stats);
       }
     );
   }
 
   function saveSetting(key, value) {
+    var area = storageArea();
+    if (!area) return;
     var update = {};
     update[key] = value;
-    chrome.storage.local.set(update, function () {
-      if (chrome.runtime && chrome.runtime.lastError) return;
+    area.set(update, function () {
+      if (hasError()) return;
       load();
     });
   }
@@ -69,17 +95,19 @@
   });
 
   els.reset.addEventListener('click', function () {
-    chrome.storage.local.set(
+    var area = storageArea();
+    if (!area) return;
+    area.set(
       { stats: { adsMuted: 0, adsSkipped: 0, secondsMuted: 0 } },
       function () {
-        if (chrome.runtime && chrome.runtime.lastError) return;
+        if (hasError()) return;
         load();
       }
     );
   });
 
   // Keep the popup live if stats change while it is open.
-  if (chrome.storage && chrome.storage.onChanged) {
+  if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged) {
     chrome.storage.onChanged.addListener(function (changes, areaName) {
       if (areaName === 'local' && (changes.stats || changes.enabled)) load();
     });
