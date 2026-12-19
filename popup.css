@@ -241,3 +241,19 @@ h1 {
   text-align: center;
   padding: 0 4px 2px;
 }
+
+.privacy-link {
+  display: inline-block;
+  margin-top: 4px;
+  color: #fda4af;
+  text-decoration: none;
+}
+
+.privacy-link:hover {
+  text-decoration: underline;
+}
+
+.privacy-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

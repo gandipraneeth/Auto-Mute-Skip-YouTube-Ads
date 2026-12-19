@@ -63,6 +63,15 @@ Everything is local. Settings and counters live in `chrome.storage.local`.
 The extension makes **no network calls**, sends no analytics, and collects
 no data about what you watch.
 
+Full policy: [PRIVACY.md](PRIVACY.md) — also shipped in the extension
+package as `privacy.html` (linked from the popup footer) and hosted at
+https://gandipraneeth.github.io/Auto-Mute-Skip-YouTube-Ads/privacy.html
+for the Chrome Web Store listing. To delete your data, click **Reset
+stats** in the popup, or remove the extension from `chrome://extensions`.
+
+*This extension is not affiliated with, endorsed by, or sponsored by
+YouTube or Google. YouTube is a trademark of Google LLC.*
+
 ## Development
 
 The decision logic (ad detection, mute/skip decisions, cooldown, stats,
@@ -103,6 +112,9 @@ refresh your YouTube tab.
 │   └── icon.svg         # Icon source
 ├── test/
 │   └── ad-detect.test.js
+├── PRIVACY.md           # Privacy policy (also privacy.html in the package)
+├── privacy.html         # Self-contained privacy page shipped in the zip
+├── store/               # Chrome Web Store listing, promo assets, upload zip
 ├── LICENSE
 └── README.md
 ```
