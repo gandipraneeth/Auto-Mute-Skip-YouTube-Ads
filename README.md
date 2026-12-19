@@ -121,4 +121,6 @@ refresh your YouTube tab.
 
 ## License
 
-[MIT](LICENSE) © 2026 gandipraneeth
+[MIT](LICENSE) © 2026 Praneeth Gandi
+
+Built by [Praneeth Gandi](https://github.com/gandipraneeth).
