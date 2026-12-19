@@ -277,6 +277,166 @@ describe('stats deltas', () => {
   });
 });
 
+describe('muted duration vs reset (Bug 1 regression)', () => {
+  it('builds a duration event carrying its segment bounds', () => {
+    assert.deepEqual(AdDetect.mutedDurationEvent(1_000, 6_500), {
+      type: 'muted-duration',
+      seconds: 5.5,
+      segmentStartAt: 1_000,
+      segmentEndAt: 6_500
+    });
+    assert.equal(AdDetect.mutedDurationEvent(6_500, 1_000).seconds, 0);
+    assert.equal(AdDetect.mutedDurationEvent(undefined, 1_000).seconds, 0);
+  });
+
+  it('clamps credited seconds to the portion after the reset', () => {
+    // Segment 1s..6.5s, reset at 4s: only the 2.5s tail credits.
+    assert.equal(AdDetect.clampMutedSeconds(1_000, 6_500, 4_000), 2.5);
+    // Segment entirely after the reset credits in full.
+    assert.equal(AdDetect.clampMutedSeconds(5_000, 6_500, 4_000), 1.5);
+    // Segment entirely before the reset credits nothing.
+    assert.equal(AdDetect.clampMutedSeconds(1_000, 3_000, 4_000), 0);
+    // Segment ending exactly at the reset credits nothing.
+    assert.equal(AdDetect.clampMutedSeconds(1_000, 4_000, 4_000), 0);
+    // No reset credits the whole segment.
+    assert.equal(AdDetect.clampMutedSeconds(1_000, 6_500, 0), 5.5);
+    assert.equal(AdDetect.clampMutedSeconds(1_000, 6_500, undefined), 5.5);
+    // Bad bounds credit nothing.
+    assert.equal(AdDetect.clampMutedSeconds(6_500, 1_000, 0), 0);
+    assert.equal(AdDetect.clampMutedSeconds('x', 6_500, 0), 0);
+  });
+
+  it('does not resurrect pre-reset seconds when Reset lands mid-ad', () => {
+    // Repro: ad muted at t=1s, Reset at t=4s, ad ends at t=6.5s.
+    // The delta is stamped at the segment start (1s), so the old
+    // flush-time stamp bug cannot apply the full 5.5s.
+    const zeroed = { adsMuted: 0, skipClicks: 0, secondsMuted: 0 };
+    const delta = AdDetect.statsDeltaForEvent(AdDetect.mutedDurationEvent(1_000, 6_500));
+    assert.equal(delta.secondsMuted, 5.5);
+    assert.equal(delta.segmentStartAt, 1_000);
+    const r = AdDetect.applyDeltaIfCurrent(zeroed, delta, 1_000, 4_000);
+    assert.equal(r.applied, true);
+    assert.equal(r.stats.secondsMuted, 2.5);
+  });
+
+  it('drops a duration segment that ended before the reset', () => {
+    const zeroed = { adsMuted: 0, skipClicks: 0, secondsMuted: 0 };
+    const delta = AdDetect.statsDeltaForEvent(AdDetect.mutedDurationEvent(1_000, 3_000));
+    const r = AdDetect.applyDeltaIfCurrent(zeroed, delta, 1_000, 4_000);
+    assert.equal(r.applied, false);
+    assert.deepEqual(r.stats, zeroed);
+  });
+
+  it('credits the full segment when it starts after the reset', () => {
+    const zeroed = { adsMuted: 0, skipClicks: 0, secondsMuted: 0 };
+    const delta = AdDetect.statsDeltaForEvent(AdDetect.mutedDurationEvent(5_000, 8_000));
+    const r = AdDetect.applyDeltaIfCurrent(zeroed, delta, 5_000, 4_000);
+    assert.equal(r.applied, true);
+    assert.equal(r.stats.secondsMuted, 3);
+  });
+
+  it('never credits more than the delta claims', () => {
+    const zeroed = { adsMuted: 0, skipClicks: 0, secondsMuted: 0 };
+    const delta = {
+      adsMuted: 0, skipClicks: 0, secondsMuted: 1,
+      segmentStartAt: 1_000, segmentEndAt: 9_000
+    };
+    const r = AdDetect.applyDeltaIfCurrent(zeroed, delta, 1_000, 0);
+    assert.equal(r.stats.secondsMuted, 1);
+  });
+
+  it('still drops pre-reset counts stamped at segment start', () => {
+    const zeroed = { adsMuted: 0, skipClicks: 0, secondsMuted: 0 };
+    const r = AdDetect.applyDeltaIfCurrent(
+      zeroed, AdDetect.statsDeltaForEvent('muted'), 1_000, 4_000
+    );
+    assert.equal(r.applied, false);
+    assert.deepEqual(r.stats, zeroed);
+  });
+});
+
+describe('ad episodes (Bug 2 regression)', () => {
+  // Drive the reducer through a tick sequence, counting how many
+  // times adsMuted would be recorded. Each tick: [adShowing, mutingNow].
+  function countEpisodes(ticks) {
+    let state = AdDetect.initialAdEpisodeState();
+    let counts = 0;
+    for (const [adShowing, mutingNow] of ticks) {
+      const step = AdDetect.stepAdEpisode(state, adShowing, mutingNow);
+      state = step.state;
+      if (step.countMuted) counts += 1;
+    }
+    return counts;
+  }
+
+  it('counts the first mute of an ad once, not every tick', () => {
+    assert.equal(countEpisodes([
+      [true, true],   // ad starts, mute -> count
+      [true, false],  // holding the mute
+      [true, false],
+      [false, false]  // ad ends
+    ]), 1);
+  });
+
+  it('toggle off->on mid-ad still counts one ad', () => {
+    assert.equal(countEpisodes([
+      [true, true],   // ad starts, mute -> count
+      [true, false],  // holding
+      [true, false],  // mute toggled off mid-ad (segment flushed, episode persists)
+      [true, true],   // toggled back on: fresh mute, same episode -> no recount
+      [true, false],
+      [false, false]
+    ]), 1);
+  });
+
+  it('SPA video swap mid-ad still counts one ad', () => {
+    assert.equal(countEpisodes([
+      [true, true],   // ad starts on video A, mute -> count
+      [true, false],  // holding
+      [true, true],   // swap to video B: segment flushed, re-mute same tick, signals never dropped
+      [true, false],
+      [false, false]
+    ]), 1);
+  });
+
+  it('manual mid-ad unmute does not recount', () => {
+    assert.equal(countEpisodes([
+      [true, true],   // mute -> count
+      [true, false],  // user unmuted; caller re-mutes silently (mutingNow false)
+      [true, false],
+      [false, false]
+    ]), 1);
+  });
+
+  it('counts again when a new ad starts after the previous ended', () => {
+    assert.equal(countEpisodes([
+      [true, true], [false, false],
+      [true, true], [false, false]
+    ]), 2);
+  });
+
+  it('counts once when muting is enabled mid-ad', () => {
+    assert.equal(countEpisodes([
+      [true, false],  // ad playing unmuted (muteAds off)
+      [true, false],
+      [true, true],   // user enables muting mid-ad -> count
+      [true, false],
+      [false, false]
+    ]), 1);
+  });
+
+  it('never counts without a mute, and normalizes bad state', () => {
+    assert.equal(countEpisodes([[true, false], [false, false]]), 0);
+    assert.deepEqual(AdDetect.initialAdEpisodeState(), { active: false, counted: false });
+    const step = AdDetect.stepAdEpisode(null, true, true);
+    assert.equal(step.countMuted, true);
+    assert.deepEqual(step.state, { active: true, counted: true });
+    const ended = AdDetect.stepAdEpisode({ active: true, counted: true }, false, true);
+    assert.deepEqual(ended.state, { active: false, counted: false });
+    assert.equal(ended.countMuted, false);
+  });
+});
+
 describe('visibility snapshots', () => {
   const visible = {
     display: 'block', visibility: 'visible', opacity: '1',

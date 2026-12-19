@@ -39,8 +39,12 @@
   var wasAdShowing = false;
   var mutedByUs = false;
   var priorMuted = false;
-  var adMutedAt = 0; // timestamp when we muted for the current ad
+  var adMutedAt = 0; // timestamp when the current mute segment began
   var lastSkipAt = 0;
+  // One adsMuted count per ad episode (continuous ad signals). The
+  // episode survives mute toggles and video-element swaps; it ends
+  // only when the ad signals go away. See AdDetect.stepAdEpisode.
+  var adEpisode = AdDetect.initialAdEpisodeState();
 
   // Serializes this tab's stats read-modify-write cycles so overlapping
   // events in the same tab apply in order.
@@ -91,11 +95,16 @@
    * Record one stats event as a delta: re-read current storage, apply
    * the delta (unless a popup Reset happened after the event), write
    * back. Never writes a whole stats object from per-tab memory.
+   * eventAtOverride stamps the event at when it actually happened
+   * (e.g. a mute segment's start) instead of the flush time, so a
+   * Reset that lands mid-segment is honored.
    */
-  function recordEvent(event) {
+  function recordEvent(event, eventAtOverride) {
     var delta = AdDetect.statsDeltaForEvent(event);
     if (AdDetect.isZeroDelta(delta)) return;
-    var eventAt = now();
+    var eventAt = typeof eventAtOverride === 'number' && Number.isFinite(eventAtOverride)
+      ? eventAtOverride
+      : now();
     statsChain = statsChain.then(function () {
       return storageGet(['stats', 'statsResetAt']).then(function (items) {
         if (!items) return; // storage unavailable — stay quiet
@@ -195,19 +204,29 @@
 
   /* ---------------- mute / restore ---------------- */
 
-  function muteForAd(video) {
+  /**
+   * Mute for the current ad, starting a new mute segment. countMuted
+   * is true only on the first mute of an ad episode (see
+   * stepAdEpisode): re-mutes after a toggle or a video swap stay
+   * silent so one ad is never counted twice.
+   */
+  function muteForAd(video, countMuted) {
     priorMuted = video.muted;
     video.muted = true;
     mutedByUs = true;
     adMutedAt = now();
-    recordEvent('muted');
+    if (countMuted) recordEvent('muted', adMutedAt);
   }
 
-  /** Flush the current ad's muted-duration segment, then unmute. */
+  /** Flush the current mute segment's duration, then unmute. */
   function restoreAfterAd(video) {
     if (mutedByUs && adMutedAt > 0) {
-      var seconds = (now() - adMutedAt) / 1000;
-      if (seconds > 0) recordEvent({ type: 'muted-duration', seconds: seconds });
+      // Stamp the duration with the segment start and carry its
+      // bounds: if the user hit Reset mid-segment, only the
+      // post-reset portion is credited (see clampMutedSeconds).
+      var segmentStartAt = adMutedAt;
+      var event = AdDetect.mutedDurationEvent(segmentStartAt, now());
+      if (event.seconds > 0) recordEvent(event, segmentStartAt);
     }
     if (mutedByUs && video) {
       video.muted = priorMuted;
@@ -223,34 +242,45 @@
     var video = findVideo(player);
 
     // SPA navigation can swap the <video> element. Flush the current
-    // ad segment (duration + mute state) on the OLD element before
-    // rebinding, so muted time is never lost or double-counted.
+    // mute segment (duration + mute state) on the OLD element before
+    // rebinding, so muted time is never lost or double-counted. The
+    // ad episode is NOT reset here: if ad signals are still present
+    // on the new element it is the same ad, and stepAdEpisode below
+    // decides from the signals whether the episode ended.
     if (video !== currentVideo) {
       if (mutedByUs) restoreAfterAd(currentVideo);
       currentVideo = video;
-      wasAdShowing = false;
     }
 
-    if (!video) return;
+    if (!video) {
+      // No player at all (left the watch page): ad signals are gone,
+      // so any episode is over.
+      if (!player) {
+        adEpisode = AdDetect.initialAdEpisodeState();
+        wasAdShowing = false;
+      }
+      return;
+    }
 
     var skipButton = findSkipButton(player);
     var adShowing = AdDetect.isAdShowing(gatherSignals(player, skipButton));
     var wantMute = AdDetect.shouldMute({ adShowing: adShowing }, settings);
 
-    if (adShowing && !wasAdShowing && wantMute) {
-      // Ad just started.
-      muteForAd(video);
-    }
+    // Count adsMuted once per episode: countMuted is true only on
+    // the first fresh mute while ad signals are continuously present.
+    var step = AdDetect.stepAdEpisode(adEpisode, adShowing, wantMute && !mutedByUs);
+    adEpisode = step.state;
 
     if (adShowing) {
-      if (wantMute && !video.muted) {
-        // Keep muted even if something un-mutes mid-ad.
+      if (wantMute) {
         if (!mutedByUs) {
-          muteForAd(video);
-        } else {
+          muteForAd(video, step.countMuted);
+        } else if (!video.muted) {
+          // Something un-muted mid-ad (e.g. the user): re-mute
+          // silently, keeping the running segment and episode count.
           video.muted = true;
         }
-      } else if (!wantMute && mutedByUs) {
+      } else if (mutedByUs) {
         // Muting was switched off (or the extension disabled) mid-ad:
         // give the sound back right now, not at ad end.
         restoreAfterAd(video);

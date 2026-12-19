@@ -2,6 +2,6 @@ node_modules/
 .DS_Store
 *.log
 *.zip
-!store/auto-mute-skip-youtube-ads-1.0.1.zip
+!store/auto-mute-skip-youtube-ads-1.0.2.zip
 dist/
 compat/

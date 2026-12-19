@@ -1,6 +1,6 @@
 # Chrome Web Store Listing — Auto-Mute & Skip YouTube Ads
 
-Prepared 2026-12-18 for version 1.0.0; updated 2026-12-19 for version 1.0.1. All fields below are paste-ready
+Prepared 2026-12-18 for version 1.0.0; updated 2026-12-19 for version 1.0.2. All fields below are paste-ready
 for the Chrome Web Store Developer Dashboard unless marked as a note.
 
 ---
@@ -145,9 +145,9 @@ Install the extension, then open any youtube.com video that serves ads. With the
 - `marquee-1400x560.png` — 1400×560 marquee promo tile.
 - `screenshot-1.png` — 1280×800, popup with settings and statistics.
 - `screenshot-2.png` — 1280×800, muted-ad illustration with popup inset.
-- `auto-mute-skip-youtube-ads-1.0.1.zip` — upload package (built by
+- `auto-mute-skip-youtube-ads-1.0.2.zip` — upload package (built by
   `node scripts/package.mjs` from an allowlist; manifest.json at zip
-  root; SHA-256 8103af71bef9d3879e93aa305ed7cd49b282491df6c3e94385940ed847708068).
+  root; SHA-256 a0a87c37cca00107a1d97443454f2ec5962d965cf854e394d76fa9cd271ae660).
 
 Screenshots are faithful product illustrations rendered from the real
 popup layout, colors, and labels (no headless browser is available in
