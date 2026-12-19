@@ -1,0 +1,45 @@
+{
+  "action": {
+    "default_icon": {
+      "128": "icons/icon128.png",
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png"
+    },
+    "default_popup": "popup.html",
+    "default_title": "Auto-Mute & Skip YouTube Ads"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "auto-mute-skip-youtube-ads@gandipraneeth.github.io",
+      "strict_min_version": "109.0"
+    }
+  },
+  "content_scripts": [
+    {
+      "js": [
+        "lib/ad-detect.js",
+        "content.js"
+      ],
+      "matches": [
+        "https://*.youtube.com/*"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "description": "Mutes YouTube ads and clicks YouTube's standard Skip button when it appears. Local only — no network calls, no tracking.",
+  "homepage_url": "https://github.com/gandipraneeth/Auto-Mute-Skip-YouTube-Ads",
+  "icons": {
+    "128": "icons/icon128.png",
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png"
+  },
+  "manifest_version": 3,
+  "name": "Auto-Mute & Skip YouTube Ads",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://*.youtube.com/*"
+  ],
+  "version": "1.0.2"
+}
